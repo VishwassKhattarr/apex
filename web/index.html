@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Apex: a car that learned to drive</title>
+<meta name="description" content="A driver trained with reinforcement learning races a rule-based driver, live in your browser.">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><rect y='4' width='16' height='8' rx='2' fill='%23d43d12'/></svg>">
+<style>
+:root { --ground:#dfe5d8; --ink:#1d2420; --soft:#556059; --line:#b9c3b3; --road:#363b3e; --learned:#d43d12; --rules:#1f55b5; }
+* { box-sizing:border-box; }
+body { margin:0; background:var(--ground); color:var(--ink); font:16px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif; }
+main { max-width:1180px; margin:0 auto; padding:28px 24px 40px; display:grid; grid-template-columns:minmax(0,1fr) 320px; gap:12px 40px; }
+header { grid-column:1/-1; }
+h1 { font-size:34px; line-height:1.15; letter-spacing:-.02em; margin:0 0 6px; }
+header p { margin:0; max-width:62ch; color:var(--soft); }
+canvas { display:block; width:100%; height:min(66vh,620px); }
+.driver { padding:16px 0; border-top:1px solid var(--line); }
+.driver h2 { font-size:17px; margin:0; display:flex; align-items:center; gap:10px; }
+.driver h2 i { width:22px; height:11px; border-radius:3px; background:var(--c); }
+.big { font-size:40px; font-weight:650; line-height:1.2; letter-spacing:-.02em; font-variant-numeric:tabular-nums; }
+.big small { font-size:16px; font-weight:400; letter-spacing:0; color:var(--soft); }
+.driver p { margin:0; color:var(--soft); font-variant-numeric:tabular-nums; }
+.controls { display:flex; flex-wrap:wrap; gap:8px; margin:4px 0 14px; }
+button { font:inherit; padding:9px 16px; min-height:44px; border:1px solid var(--ink); border-radius:6px; background:transparent; color:var(--ink); cursor:pointer; }
+button.main { background:var(--ink); color:#fff; }
+button[aria-pressed=true] { background:var(--ink); color:#fff; }
+button:hover { border-color:var(--learned); }
+:focus-visible { outline:3px solid var(--rules); outline-offset:2px; }
+#say { min-height:3em; margin:0; }
+footer { grid-column:1/-1; border-top:1px solid var(--line); padding-top:16px; color:var(--soft); max-width:none; }
+footer p { max-width:75ch; margin:0 0 10px; }
+a { color:var(--rules); }
+@media (max-width:820px) {
+  main { grid-template-columns:minmax(0,1fr); padding:20px 16px 32px; }
+  h1 { font-size:27px; }
+  canvas { height:52vh; }
+  .drivers { display:grid; grid-template-columns:1fr 1fr; gap:0 20px; }
+  .big { font-size:30px; }
+}
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Apex: a car that learned to drive</h1>
+    <p>The red car taught itself with reinforcement learning. The blue car follows hand-written rules. Both see only their distance sensors, and neither has driven this track before.</p>
+  </header>
+  <canvas id="view" role="img" aria-label="Top view of the track with both cars"></canvas>
+  <section aria-label="Race">
+    <div class="controls">
+      <button class="main" id="new">New track</button>
+      <button id="pause">Pause</button>
+      <button id="fast" aria-pressed="false">4x speed</button>
+      <button id="rays" aria-pressed="true">Sensors</button>
+    </div>
+    <div class="drivers">
+      <div class="driver" style="--c:var(--learned)"><h2><i></i>Learned</h2><div class="big"><span id="v0">0</span> <small>km/h</small></div><p id="t0"></p></div>
+      <div class="driver" style="--c:var(--rules)"><h2><i></i>Rules</h2><div class="big"><span id="v1">0</span> <small>km/h</small></div><p id="t1"></p></div>
+    </div>
+    <p id="say" role="status"></p>
+  </section>
+  <footer>
+    <p>On 500 unseen tracks, this version of the learned driver finished 97.8% of its one-minute runs without a crash, and the rules 97.2%. That is about equally reliable, but the learned driver is around 3% slower. The cars do not see or touch each other.</p>
+    <p>The C++ simulator and the trained network run on your device through WebAssembly. <a href="https://github.com/VishwassKhattarr/apex">Code on GitHub</a></p>
+  </footer>
+</main>
+<script src="apex.js"></script>
+<script>
+const $ = id => document.getElementById(id), cv = $('view'), cx = cv.getContext('2d');
+const COLORS = ['#d43d12', '#1f55b5'], DT = 0.05, FIRST = 20000000;
+const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+let M, wall, length, prev, cur, trail, clock = 0, last = 0, paused = reduced, fast = false, rays = true, seed;
+
+const read = i => { const p = M._race_state(i) >> 2; return Array.from(M.HEAPF32.subarray(p, p + 30)); };
+function start(s) {
+  seed = s;
+  M._race_new(s);
+  const n = M._race_points(), p = M._race_walls() >> 2;
+  wall = Array.from({length: n}, (_, i) => Array.from(M.HEAPF32.subarray(p + 4 * i, p + 4 * i + 4)));
+  length = M._race_length();
+  cur = [read(0), read(1)]; prev = cur; trail = [[], []]; clock = 0;
+  history.replaceState(null, '', '#' + (s - FIRST));
+  $('say').textContent = `Track ${s - FIRST}, ${Math.round(length)} m a lap.`;
+  panel(); draw(1);
+}
+function step() {
+  M._race_step();
+  prev = cur; cur = [read(0), read(1)];
+  cur.forEach((c, i) => { trail[i].push([c[0], c[1]]); if (trail[i].length > 50) trail[i].shift(); });
+}
+const done = () => cur[0][7] && cur[1][7];
+function panel() {
+  cur.forEach((c, i) => {
+    $('v' + i).textContent = c[7] ? 0 : Math.round(c[3] * 3.6);
+    $('t' + i).textContent = c[7] === 1 ? `Crashed after ${c[5].toFixed(1)} s`
+      : c[6] ? `First lap ${c[6].toFixed(2)} s`
+      : `Lap ${Math.min(99, Math.max(0, Math.floor(100 * c[4] / length)))}% done`;
+  });
+  const [a, b] = [cur[0][6], cur[1][6]];
+  if (a && b) $('say').textContent = a === b ? 'Same time on the first lap.'
+    : `${a < b ? 'Learned' : 'Rules'} took the first lap by ${Math.abs(a - b).toFixed(2)} s.` + (done() ? ' Try another track.' : '');
+  else if (done()) $('say').textContent = 'Run over. Try another track.';
+}
+function draw(f) {
+  const r = devicePixelRatio || 1, W = cv.clientWidth, H = cv.clientHeight;
+  if (cv.width !== Math.round(W * r) || cv.height !== Math.round(H * r)) { cv.width = Math.round(W * r); cv.height = Math.round(H * r); }
+  const xs = wall.flatMap(w => [w[0], w[2]]), ys = wall.flatMap(w => [w[1], w[3]]);
+  const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+  const k = Math.min((W - 24) / (x1 - x0), (H - 24) / (y1 - y0));
+  cx.setTransform(r, 0, 0, r, 0, 0); cx.clearRect(0, 0, W, H);
+  cx.translate(W / 2, H / 2); cx.scale(k, -k); cx.translate(-(x0 + x1) / 2, -(y0 + y1) / 2);
+  const path = o => { wall.forEach((w, i) => cx[i ? 'lineTo' : 'moveTo'](w[o], w[o + 1])); cx.closePath(); };
+  cx.beginPath(); path(0); path(2); cx.fillStyle = '#363b3e'; cx.fill('evenodd');
+  cx.lineWidth = 2.5 / k; cx.strokeStyle = '#fff'; cx.lineJoin = 'round';
+  for (const o of [0, 2]) { cx.beginPath(); path(o); cx.stroke(); }
+  const g = wall[seed % wall.length];
+  cx.beginPath(); cx.moveTo(g[0], g[1]); cx.lineTo(g[2], g[3]); cx.lineWidth = 1.2; cx.stroke();
+  for (const i of [1, 0]) {
+    const a = prev[i], b = cur[i], x = a[0] + (b[0] - a[0]) * f, y = a[1] + (b[1] - a[1]) * f;
+    const turn = Math.atan2(Math.sin(b[2] - a[2]), Math.cos(b[2] - a[2])), h = a[2] + turn * f;
+    if (rays && i === 0 && !b[7]) {
+      cx.strokeStyle = 'rgba(255,214,120,.75)'; cx.lineWidth = 1.2 / k; cx.beginPath();
+      for (let j = 0; j < 11; j++) { const t = h + b[8 + 2 * j], d = b[9 + 2 * j]; cx.moveTo(x, y); cx.lineTo(x + d * Math.cos(t), y + d * Math.sin(t)); }
+      cx.stroke();
+    }
+    cx.strokeStyle = COLORS[i]; cx.lineWidth = 1; cx.globalAlpha = .55; cx.beginPath();
+    trail[i].slice(0, -1).forEach((p, j) => cx[j ? 'lineTo' : 'moveTo'](p[0], p[1])); cx.lineTo(x, y); cx.stroke(); cx.globalAlpha = 1;
+    cx.save(); cx.translate(x, y); cx.rotate(h);
+    const L = Math.max(5, 15 / k), T = L * .48;
+    cx.fillStyle = COLORS[i]; cx.strokeStyle = '#fff'; cx.lineWidth = 1.5 / k;
+    cx.beginPath(); cx.roundRect(-L / 2, -T / 2, L, T, T * .3); cx.fill(); cx.stroke();
+    cx.fillStyle = '#fff'; cx.fillRect(L * .1, -T * .32, L * .14, T * .64);
+    cx.restore();
+  }
+}
+function frame(now) {
+  const passed = Math.min((now - last) / 1000, .1); last = now;
+  if (!paused && !done()) {
+    clock += passed * (fast ? 4 : 1);
+    while (clock >= DT) { step(); clock -= DT; }
+    panel(); draw(clock / DT);
+  }
+  requestAnimationFrame(frame);
+}
+const setPause = p => { paused = p; $('pause').textContent = p ? 'Play' : 'Pause'; };
+$('new').onclick = () => { start(FIRST + Math.floor(Math.random() * 1e6)); setPause(false); };
+$('pause').onclick = () => setPause(!paused);
+$('fast').onclick = e => { fast = !fast; e.target.setAttribute('aria-pressed', fast); };
+$('rays').onclick = e => { rays = !rays; e.target.setAttribute('aria-pressed', rays); draw(1); };
+addEventListener('resize', () => wall && draw(1));
+createApex().then(m => {
+  M = m; setPause(paused);
+  const n = parseInt(location.hash.slice(1), 10);
+  start(FIRST + (n >= 0 && n < 1e6 ? n : 3));
+  requestAnimationFrame(t => { last = t; frame(t); });
+}).catch(() => { $('say').textContent = 'This browser could not start the simulator. Please try a recent Chrome, Edge, Firefox or Safari.'; });
+</script>
+</body>
+</html>
