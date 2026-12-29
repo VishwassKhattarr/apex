@@ -44,7 +44,7 @@ a { color:var(--rules); }
 <main>
   <header>
     <h1>Apex: a car that learned to drive</h1>
-    <p>The red car taught itself with reinforcement learning. The blue car follows hand-written rules. Both see only their distance sensors, and neither has driven this track before.</p>
+    <p>The red car taught itself with reinforcement learning. The blue car follows hand-written rules. Both see only their distance sensors, and neither has driven this track before. Each drives alone, like a ghost car in a racing game, so they pass through each other.</p>
   </header>
   <canvas id="view" role="img" aria-label="Top view of the track with both cars"></canvas>
   <section aria-label="Race">
@@ -56,12 +56,12 @@ a { color:var(--rules); }
     </div>
     <div class="drivers">
       <div class="driver" style="--c:var(--learned)"><h2><i></i>Learned</h2><div class="big"><span id="v0">0</span> <small>km/h</small></div><p id="t0"></p></div>
-      <div class="driver" style="--c:var(--rules)"><h2><i></i>Rules</h2><div class="big"><span id="v1">0</span> <small>km/h</small></div><p id="t1"></p></div>
+      <div class="driver" style="--c:var(--rules)"><h2><i style="opacity:.55"></i>Rules (ghost)</h2><div class="big"><span id="v1">0</span> <small>km/h</small></div><p id="t1"></p></div>
     </div>
     <p id="say" role="status"></p>
   </section>
   <footer>
-    <p>On 500 unseen tracks, this version of the learned driver finished 97.8% of its one-minute runs without a crash, and the rules 97.2%. That is about equally reliable, but the learned driver is around 3% slower. The cars do not see or touch each other.</p>
+    <p>On 500 unseen tracks, this version of the learned driver finished 97.8% of its one-minute runs without a crash, and the rules 97.2%. That is about equally reliable, but the learned driver is around 3% slower.</p>
     <p>The C++ simulator and the trained network run on your device through WebAssembly. <a href="https://github.com/VishwassKhattarr/apex">Code on GitHub</a></p>
   </footer>
 </main>
@@ -126,7 +126,7 @@ function draw(f) {
     }
     cx.strokeStyle = COLORS[i]; cx.lineWidth = 1; cx.globalAlpha = .55; cx.beginPath();
     trail[i].slice(0, -1).forEach((p, j) => cx[j ? 'lineTo' : 'moveTo'](p[0], p[1])); cx.lineTo(x, y); cx.stroke(); cx.globalAlpha = 1;
-    cx.save(); cx.translate(x, y); cx.rotate(h);
+    cx.save(); cx.translate(x, y); cx.rotate(h); cx.globalAlpha = i ? .55 : 1;   // the rules car is a ghost
     const L = Math.max(5, 15 / k), T = L * .48;
     cx.fillStyle = COLORS[i]; cx.strokeStyle = '#fff'; cx.lineWidth = 1.5 / k;
     cx.beginPath(); cx.roundRect(-L / 2, -T / 2, L, T, T * .3); cx.fill(); cx.stroke();
